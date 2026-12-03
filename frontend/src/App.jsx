@@ -6,7 +6,7 @@ import AuthPage from './pages/AuthPage';
 import ClientePortal from './pages/ClientePortal';
 import OperativoPortal from './pages/OperativoPortal';
 
-const STAFF_ROLES = ['ENCARGADO', 'MESERO'];
+const STAFF_ROLES = ['ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'];
 
 function getDefaultRoute(user) {
   if (!user) return '/login';

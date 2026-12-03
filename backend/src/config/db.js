@@ -13,7 +13,7 @@ function createMemoryPool() {
     roles: [
       { id: 1, nombre: 'CLIENTE' },
       { id: 2, nombre: 'MESERO' },
-      { id: 3, nombre: 'ENCARGADO' },
+      { id: 3, nombre: 'ENCARGADO_RESERVACIONES' },
     ],
     usuarios: [
       { id: 1, nombre: 'Ana', apellido: 'López', correo: 'cliente1@restaurante.com', password_hash: defaultHash, rol_id: 1 },

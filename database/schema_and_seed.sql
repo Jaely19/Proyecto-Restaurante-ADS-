@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS reservaciones (
 INSERT INTO roles (nombre) VALUES
   ('CLIENTE'),
   ('MESERO'),
-  ('ENCARGADO')
+  ('ENCARGADO_RESERVACIONES')
 ON CONFLICT (nombre) DO NOTHING;
 
 -- 2 cuentas de cada rol (contraseña: password123)
@@ -59,6 +59,6 @@ VALUES
   ('Carlos', 'Ruiz', 'cliente2@restaurante.com', '$2b$10$WwJtdCSZUveG3LwEsqAh/OZa3cOZhSrcTWUV.W89mRi5D604xVuy.', (SELECT id FROM roles WHERE nombre = 'CLIENTE')),
   ('Luis', 'García', 'mesero1@restaurante.com', '$2b$10$WwJtdCSZUveG3LwEsqAh/OZa3cOZhSrcTWUV.W89mRi5D604xVuy.', (SELECT id FROM roles WHERE nombre = 'MESERO')),
   ('Sofía', 'Martínez', 'mesero2@restaurante.com', '$2b$10$WwJtdCSZUveG3LwEsqAh/OZa3cOZhSrcTWUV.W89mRi5D604xVuy.', (SELECT id FROM roles WHERE nombre = 'MESERO')),
-  ('Laura', 'Torres', 'encargado1@restaurante.com', '$2b$10$WwJtdCSZUveG3LwEsqAh/OZa3cOZhSrcTWUV.W89mRi5D604xVuy.', (SELECT id FROM roles WHERE nombre = 'ENCARGADO')),
-  ('Diego', 'Hernández', 'encargado2@restaurante.com', '$2b$10$WwJtdCSZUveG3LwEsqAh/OZa3cOZhSrcTWUV.W89mRi5D604xVuy.', (SELECT id FROM roles WHERE nombre = 'ENCARGADO'))
+  ('Laura', 'Torres', 'encargado1@restaurante.com', '$2b$10$WwJtdCSZUveG3LwEsqAh/OZa3cOZhSrcTWUV.W89mRi5D604xVuy.', (SELECT id FROM roles WHERE nombre = 'ENCARGADO_RESERVACIONES')),
+  ('Diego', 'Hernández', 'encargado2@restaurante.com', '$2b$10$WwJtdCSZUveG3LwEsqAh/OZa3cOZhSrcTWUV.W89mRi5D604xVuy.', (SELECT id FROM roles WHERE nombre = 'ENCARGADO_RESERVACIONES'))
 ON CONFLICT (correo) DO NOTHING;

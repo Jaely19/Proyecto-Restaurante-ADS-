@@ -6,7 +6,7 @@ const { verifyToken, JWT_SECRET } = require('../middleware/auth.middleware');
 
 const router = express.Router();
 
-const ALLOWED_ROLES = ['CLIENTE', 'MESERO', 'ENCARGADO'];
+const ALLOWED_ROLES = ['CLIENTE', 'MESERO', 'ENCARGADO_RESERVACIONES', 'ADMIN'];
 
 function signUserToken(user) {
   return jwt.sign(

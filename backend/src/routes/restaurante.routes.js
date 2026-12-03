@@ -24,7 +24,7 @@ router.get('/menu', async (req, res) => {
 });
 
 // 2. Obtener todas las mesas y su estado actual (Solo Encargado / Mesero)
-router.get('/mesas', verifyToken, requireRole('ENCARGADO', 'MESERO'), async (req, res) => {
+router.get('/mesas', verifyToken, requireRole('ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'), async (req, res) => {
   try {
     const { rows } = await pool.query(
       'SELECT * FROM mesas ORDER BY numero_mesa ASC'
@@ -37,7 +37,7 @@ router.get('/mesas', verifyToken, requireRole('ENCARGADO', 'MESERO'), async (req
 });
 
 // 3. Cambiar estado de una mesa (Mesero / Encargado)
-router.patch('/mesas/:id/estado', verifyToken, requireRole('ENCARGADO', 'MESERO'), async (req, res) => {
+router.patch('/mesas/:id/estado', verifyToken, requireRole('ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'), async (req, res) => {
   const { id } = req.params;
   const { estado } = req.body;
   try {
@@ -55,7 +55,7 @@ router.patch('/mesas/:id/estado', verifyToken, requireRole('ENCARGADO', 'MESERO'
 // 4. Listar reservaciones (Encargado/Mesero ven todas; Cliente solo las suyas)
 router.get('/reservaciones', verifyToken, async (req, res) => {
   try {
-    const isStaff = ['ENCARGADO', 'MESERO'].includes(req.user.rol);
+    const isStaff = ['ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'].includes(req.user.rol);
     const query = `
       SELECT r.*, u.nombre AS cliente_nombre, u.apellido AS cliente_apellido, m.numero_mesa
       FROM reservaciones r
@@ -98,7 +98,7 @@ router.post('/reservaciones', verifyToken, requireRole('CLIENTE'), async (req, r
 });
 
 // 6. Asignar mesa y confirmar reservación (Encargado / Mesero)
-router.patch('/reservaciones/:id/asignar', verifyToken, requireRole('ENCARGADO', 'MESERO'), async (req, res) => {
+router.patch('/reservaciones/:id/asignar', verifyToken, requireRole('ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'), async (req, res) => {
   const { id } = req.params;
   const { mesa_id } = req.body;
 

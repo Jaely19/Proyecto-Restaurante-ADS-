@@ -203,7 +203,7 @@ export default function AuthPage() {
                 >
                   <option value="CLIENTE">Cliente</option>
                   <option value="MESERO">Mesero</option>
-                  <option value="ENCARGADO">Encargado</option>
+                  <option value="ENCARGADO_RESERVACIONES">Encargado de Reservaciones</option>
                 </select>
               </div>
 
