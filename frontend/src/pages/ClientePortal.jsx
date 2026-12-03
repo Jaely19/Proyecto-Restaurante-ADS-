@@ -1,0 +1,238 @@
+import { useEffect, useState } from 'react';
+import { Calendar, CheckCircle, AlertCircle, Clock } from 'lucide-react';
+import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
+
+export default function ClientePortal({ onFranjaChange }) {
+  const { user } = useAuth();
+  const [menuData, setMenuData] = useState({ franjaActiva: '', platillos: [] });
+  const [filtroHorario, setFiltroHorario] = useState('TODOS');
+  const [misReservas, setMisReservas] = useState([]);
+  const [alerta, setAlerta] = useState(null);
+
+  const [form, setForm] = useState({
+    fecha: new Date().toISOString().split('T')[0],
+    hora: '14:00',
+    num_personas: 2,
+    notas: '',
+  });
+
+  const cargarDatos = async () => {
+    try {
+      const [resMenu, resReservas] = await Promise.all([
+        api.get('/menu'),
+        api.get('/reservaciones'),
+      ]);
+      setMenuData(resMenu.data);
+      onFranjaChange?.(resMenu.data.franjaActiva);
+      setMisReservas(resReservas.data);
+    } catch (err) {
+      console.error('Error cargando datos del cliente:', err);
+    }
+  };
+
+  useEffect(() => {
+    cargarDatos();
+  }, []);
+
+  const handleReservar = async (e) => {
+    e.preventDefault();
+    setAlerta(null);
+    try {
+      await api.post('/reservaciones', form);
+      setAlerta({
+        tipo: 'ok',
+        texto: '¡Solicitud de reservación enviada! En breve te asignaremos mesa.',
+      });
+      setForm({ ...form, notas: '' });
+      cargarDatos();
+    } catch (err) {
+      setAlerta({
+        tipo: 'error',
+        texto: err.response?.data?.error || 'No se pudo crear la reservación.',
+      });
+    }
+  };
+
+  const platillosFiltrados =
+    filtroHorario === 'TODOS'
+      ? menuData.platillos
+      : menuData.platillos.filter((p) => p.categoria_horario === filtroHorario);
+
+  return (
+    <div className="space-y-8">
+      <div className="grid lg:grid-cols-3 gap-8">
+        {/* Columna izquierda (2/3): Menú por horarios */}
+        <section className="lg:col-span-2 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-2xl font-bold text-stone-900">Nuestro Menú</h2>
+            <div className="flex flex-wrap gap-2">
+              {[
+                { id: 'TODOS', label: 'Todos' },
+                { id: 'DESAYUNO', label: 'Desayuno (8-12)' },
+                { id: 'COMIDA', label: 'Comida (12-6)' },
+                { id: 'CENA', label: 'Cena (6-11)' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setFiltroHorario(tab.id)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                    filtroHorario === tab.id
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-white text-stone-600 border-stone-300 hover:border-stone-500'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            {platillosFiltrados.map((platillo) => (
+              <div
+                key={platillo.id}
+                className="bg-white rounded-2xl p-5 shadow-sm border border-stone-200 flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                      {platillo.categoria_horario}
+                    </span>
+                    <span className="text-lg font-bold text-stone-900">${platillo.precio}</span>
+                  </div>
+                  <h3 className="font-bold text-stone-900 text-base">{platillo.nombre}</h3>
+                  <p className="text-sm text-stone-500 mt-1">{platillo.descripcion}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Columna derecha (1/3): Solicitud de reservación */}
+        <aside className="bg-white rounded-2xl p-6 shadow-sm border border-stone-200 h-fit">
+          <div className="flex items-center gap-2 mb-1">
+            <Calendar className="text-amber-600" size={22} />
+            <h2 className="text-xl font-bold text-stone-900">Reserva tu Mesa</h2>
+          </div>
+          <p className="text-xs text-stone-500 mb-4">
+            Reservando como <span className="font-semibold text-stone-700">{user?.nombre} {user?.apellido}</span>
+          </p>
+
+          {alerta && (
+            <div
+              className={`p-3 rounded-xl text-sm mb-4 flex items-start gap-2 ${
+                alerta.tipo === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'
+              }`}
+            >
+              {alerta.tipo === 'ok' ? <CheckCircle size={18} /> : <AlertCircle size={18} />}
+              <span>{alerta.texto}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleReservar} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Fecha</label>
+                <input
+                  type="date"
+                  required
+                  value={form.fecha}
+                  onChange={(e) => setForm({ ...form, fecha: e.target.value })}
+                  className="w-full border border-stone-300 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Hora (8am-11pm)</label>
+                <input
+                  type="time"
+                  required
+                  value={form.hora}
+                  onChange={(e) => setForm({ ...form, hora: e.target.value })}
+                  className="w-full border border-stone-300 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Comensales</label>
+              <input
+                type="number"
+                min="1"
+                max="12"
+                required
+                value={form.num_personas}
+                onChange={(e) => setForm({ ...form, num_personas: Number(e.target.value) })}
+                className="w-full border border-stone-300 rounded-xl px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Notas (opcional)</label>
+              <textarea
+                rows="2"
+                placeholder="Ej. Mesa cerca de ventana, silla para bebé..."
+                value={form.notas}
+                onChange={(e) => setForm({ ...form, notas: e.target.value })}
+                className="w-full border border-stone-300 rounded-xl px-3 py-2 text-sm"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold py-2.5 rounded-xl transition cursor-pointer"
+            >
+              Solicitar Reservación
+            </button>
+          </form>
+        </aside>
+      </div>
+
+      {/* Mis reservaciones */}
+      <section className="bg-white rounded-2xl p-6 shadow-sm border border-stone-200">
+        <div className="flex items-center gap-2 mb-4">
+          <Clock className="text-amber-600" size={20} />
+          <h2 className="text-lg font-bold text-stone-900">Mis Reservaciones</h2>
+        </div>
+        {misReservas.length === 0 ? (
+          <p className="text-sm text-stone-500">Aún no tienes reservaciones registradas.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-stone-200 text-stone-500 uppercase text-xs">
+                <tr>
+                  <th className="py-2.5">Fecha y Hora</th>
+                  <th className="py-2.5">Personas</th>
+                  <th className="py-2.5">Notas</th>
+                  <th className="py-2.5">Estado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {misReservas.map((res) => (
+                  <tr key={res.id}>
+                    <td className="py-2.5">
+                      {res.fecha.split('T')[0]} • <span className="font-semibold">{res.hora.slice(0, 5)}</span>
+                    </td>
+                    <td className="py-2.5">{res.num_personas} pers.</td>
+                    <td className="py-2.5 text-stone-500">{res.notas || '—'}</td>
+                    <td className="py-2.5">
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                          res.estado === 'CONFIRMADA'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {res.estado} {res.numero_mesa ? `(Mesa #${res.numero_mesa})` : ''}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
