@@ -1,17 +1,34 @@
 import { useEffect, useState } from 'react';
-import { Calendar, CheckCircle, AlertCircle, Clock } from 'lucide-react';
+import { Calendar, CheckCircle, AlertCircle, Clock, XCircle } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
+function obtenerFechaHoyLocal() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Mexico_City',
+  }).format(new Date());
+}
+
+const badgeEstado = {
+  PENDIENTE: 'bg-amber-100 text-amber-800',
+  CONFIRMADA: 'bg-emerald-100 text-emerald-800',
+  COMPLETADA: 'bg-sky-100 text-sky-800',
+  CANCELADA: 'bg-stone-200 text-stone-700',
+  RECHAZADA: 'bg-rose-100 text-rose-800',
+  NO_SHOW: 'bg-rose-100 text-rose-800',
+};
+
 export default function ClientePortal({ onFranjaChange }) {
   const { user } = useAuth();
+  const hoy = obtenerFechaHoyLocal();
+
   const [menuData, setMenuData] = useState({ franjaActiva: '', platillos: [] });
   const [filtroHorario, setFiltroHorario] = useState('TODOS');
   const [misReservas, setMisReservas] = useState([]);
   const [alerta, setAlerta] = useState(null);
 
   const [form, setForm] = useState({
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: hoy,
     hora: '14:00',
     num_personas: 2,
     notas: '',
@@ -45,11 +62,28 @@ export default function ClientePortal({ onFranjaChange }) {
         texto: '¡Solicitud de reservación enviada! En breve te asignaremos mesa.',
       });
       setForm({ ...form, notas: '' });
-      cargarDatos();
+      await cargarDatos();
     } catch (err) {
       setAlerta({
         tipo: 'error',
         texto: err.response?.data?.error || 'No se pudo crear la reservación.',
+      });
+    }
+  };
+
+  const handleCancelar = async (reservaId) => {
+    setAlerta(null);
+    try {
+      await api.patch(`/reservaciones/${reservaId}/cancelar`);
+      setAlerta({
+        tipo: 'ok',
+        texto: 'Reservación cancelada correctamente.',
+      });
+      await cargarDatos();
+    } catch (err) {
+      setAlerta({
+        tipo: 'error',
+        texto: err.response?.data?.error || 'No se pudo cancelar la reservación.',
       });
     }
   };
@@ -136,6 +170,7 @@ export default function ClientePortal({ onFranjaChange }) {
                 <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Fecha</label>
                 <input
                   type="date"
+                  min={hoy}
                   required
                   value={form.fecha}
                   onChange={(e) => setForm({ ...form, fecha: e.target.value })}
@@ -146,6 +181,8 @@ export default function ClientePortal({ onFranjaChange }) {
                 <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Hora (8am-11pm)</label>
                 <input
                   type="time"
+                  min="08:00"
+                  max="23:00"
                   required
                   value={form.hora}
                   onChange={(e) => setForm({ ...form, hora: e.target.value })}
@@ -205,26 +242,36 @@ export default function ClientePortal({ onFranjaChange }) {
                   <th className="py-2.5">Personas</th>
                   <th className="py-2.5">Notas</th>
                   <th className="py-2.5">Estado</th>
+                  <th className="py-2.5 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
                 {misReservas.map((res) => (
                   <tr key={res.id}>
                     <td className="py-2.5">
-                      {res.fecha.split('T')[0]} • <span className="font-semibold">{res.hora.slice(0, 5)}</span>
+                      {(res.fecha_formato || res.fecha.split('T')[0])} • <span className="font-semibold">{res.hora.slice(0, 5)}</span>
                     </td>
                     <td className="py-2.5">{res.num_personas} pers.</td>
-                    <td className="py-2.5 text-stone-500">{res.notas || '—'}</td>
+                    <td className="py-2.5 text-stone-500">{res.notas || '-'}</td>
                     <td className="py-2.5">
                       <span
                         className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                          res.estado === 'CONFIRMADA'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
+                          badgeEstado[res.estado] || 'bg-stone-100 text-stone-800'
                         }`}
                       >
-                        {res.estado} {res.numero_mesa ? `(Mesa #${res.numero_mesa})` : ''}
+                        {res.estado}
+                        {res.numero_mesa ? ` • Mesa #${res.numero_mesa}${res.mesa_ubicacion ? ` (${res.mesa_ubicacion})` : ''}` : ''}
                       </span>
+                    </td>
+                    <td className="py-2.5 text-right">
+                      {['PENDIENTE', 'CONFIRMADA'].includes(res.estado) && (
+                        <button
+                          onClick={() => handleCancelar(res.id)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                        >
+                          <XCircle size={14} /> Cancelar
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
