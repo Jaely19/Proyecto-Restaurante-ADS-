@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calendar, CheckCircle, AlertCircle, Clock, XCircle } from 'lucide-react';
+import { Calendar, CheckCircle, AlertCircle, Clock, XCircle, Plus, Minus, Trash2 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
@@ -23,8 +23,9 @@ export default function ClientePortal({ onFranjaChange }) {
   const hoy = obtenerFechaHoyLocal();
 
   const [menuData, setMenuData] = useState({ franjaActiva: '', platillos: [] });
-  const [filtroHorario, setFiltroHorario] = useState('TODOS');
+  const [filtroHorario, setFiltroHorario] = useState('MENU_DEL_DIA');
   const [misReservas, setMisReservas] = useState([]);
+  const [platillosSeleccionados, setPlatillosSeleccionados] = useState([]);
   const [alerta, setAlerta] = useState(null);
 
   const [form, setForm] = useState({
@@ -52,16 +53,54 @@ export default function ClientePortal({ onFranjaChange }) {
     cargarDatos();
   }, []);
 
+  const agregarPlatillo = (platillo) => {
+    setPlatillosSeleccionados((prev) => {
+      const existente = prev.find((item) => item.id === platillo.id);
+      if (existente) {
+        return prev.map((item) =>
+          item.id === platillo.id ? { ...item, cantidad: item.cantidad + 1 } : item
+        );
+      }
+      return [...prev, { ...platillo, cantidad: 1 }];
+    });
+  };
+
+  const cambiarCantidadPlatillo = (id, delta) => {
+    setPlatillosSeleccionados((prev) =>
+      prev
+        .map((item) => (item.id === id ? { ...item, cantidad: item.cantidad + delta } : item))
+        .filter((item) => item.cantidad > 0)
+    );
+  };
+
   const handleReservar = async (e) => {
     e.preventDefault();
     setAlerta(null);
+
+    const fechaHoraReserva = new Date(`${form.fecha}T${form.hora}:00-06:00`);
+    const diferenciaHoras = (fechaHoraReserva.getTime() - Date.now()) / (1000 * 60 * 60);
+    if (diferenciaHoras < 2) {
+      setAlerta({
+        tipo: 'error',
+        texto: 'Debes hacer tu reservación con al menos 2 horas de anticipación.',
+      });
+      return;
+    }
+
     try {
-      await api.post('/reservaciones', form);
+      await api.post('/reservaciones', {
+        ...form,
+        platillos: platillosSeleccionados.map((p) => ({
+          platillo_id: p.id,
+          cantidad: p.cantidad,
+        })),
+      });
       setAlerta({
         tipo: 'ok',
-        texto: '¡Solicitud de reservación enviada! En breve te asignaremos mesa.',
+        texto: '¡Solicitud de reservación enviada! Recuerda que tienes 15 minutos de tolerancia al llegar.',
       });
       setForm({ ...form, notas: '' });
+      setPlatillosSeleccionados([]);
       await cargarDatos();
     } catch (err) {
       setAlerta({
@@ -75,10 +114,7 @@ export default function ClientePortal({ onFranjaChange }) {
     setAlerta(null);
     try {
       await api.patch(`/reservaciones/${reservaId}/cancelar`);
-      setAlerta({
-        tipo: 'ok',
-        texto: 'Reservación cancelada correctamente.',
-      });
+      setAlerta({ tipo: 'ok', texto: 'Reservación cancelada correctamente.' });
       await cargarDatos();
     } catch (err) {
       setAlerta({
@@ -91,17 +127,34 @@ export default function ClientePortal({ onFranjaChange }) {
   const platillosFiltrados =
     filtroHorario === 'TODOS'
       ? menuData.platillos
+      : filtroHorario === 'MENU_DEL_DIA'
+      ? menuData.franjaActiva && menuData.franjaActiva !== 'CERRADO'
+        ? menuData.platillos.filter((p) => p.categoria_horario === menuData.franjaActiva)
+        : menuData.platillos
       : menuData.platillos.filter((p) => p.categoria_horario === filtroHorario);
+
+  const totalPreorden = platillosSeleccionados.reduce(
+    (acc, p) => acc + Number(p.precio) * p.cantidad,
+    0
+  );
 
   return (
     <div className="space-y-8">
       <div className="grid lg:grid-cols-3 gap-8">
-        {/* Columna izquierda (2/3): Menú por horarios */}
+        {/* Columna izquierda (2/3): Menú del día y selección */}
         <section className="lg:col-span-2 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-2xl font-bold text-stone-900">Nuestro Menú</h2>
+            <div>
+              <h2 className="text-2xl font-bold text-stone-900">Menú del Día</h2>
+              {menuData.franjaActiva && (
+                <p className="text-xs text-stone-500">
+                  Franja actual: <span className="font-semibold text-amber-700">{menuData.franjaActiva}</span>
+                </p>
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               {[
+                { id: 'MENU_DEL_DIA', label: 'Menú de hoy (Activo)' },
                 { id: 'TODOS', label: 'Todos' },
                 { id: 'DESAYUNO', label: 'Desayuno (8-12)' },
                 { id: 'COMIDA', label: 'Comida (12-6)' },
@@ -126,7 +179,7 @@ export default function ClientePortal({ onFranjaChange }) {
             {platillosFiltrados.map((platillo) => (
               <div
                 key={platillo.id}
-                className="bg-white rounded-2xl p-5 shadow-sm border border-stone-200 flex flex-col justify-between"
+                className="bg-white rounded-2xl p-5 shadow-sm border border-stone-200 flex flex-col justify-between gap-3"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -138,6 +191,14 @@ export default function ClientePortal({ onFranjaChange }) {
                   <h3 className="font-bold text-stone-900 text-base">{platillo.nombre}</h3>
                   <p className="text-sm text-stone-500 mt-1">{platillo.descripcion}</p>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => agregarPlatillo(platillo)}
+                  className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl text-xs font-bold bg-stone-100 hover:bg-amber-100 text-stone-800 transition cursor-pointer"
+                >
+                  <Plus size={14} /> Agregar a mi reservación
+                </button>
               </div>
             ))}
           </div>
@@ -149,9 +210,13 @@ export default function ClientePortal({ onFranjaChange }) {
             <Calendar className="text-amber-600" size={22} />
             <h2 className="text-xl font-bold text-stone-900">Reserva tu Mesa</h2>
           </div>
-          <p className="text-xs text-stone-500 mb-4">
+          <p className="text-xs text-stone-500 mb-3">
             Reservando como <span className="font-semibold text-stone-700">{user?.nombre} {user?.apellido}</span>
           </p>
+
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs mb-4">
+            <strong>Reglas:</strong> Reserva mínimo con <strong>2 horas de anticipación</strong>. Al llegar cuentas con <strong>15 minutos de tolerancia</strong> o la mesa se libera automáticamente.
+          </div>
 
           {alerta && (
             <div
@@ -204,6 +269,63 @@ export default function ClientePortal({ onFranjaChange }) {
               />
             </div>
 
+            {/* Platillos agregados a la reserva */}
+            <div className="border-t border-stone-200 pt-3">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold uppercase text-stone-500">
+                  Platillos agregados ({platillosSeleccionados.length})
+                </span>
+                {totalPreorden > 0 && (
+                  <span className="text-xs font-bold text-stone-900">
+                    Total: ${totalPreorden.toFixed(2)}
+                  </span>
+                )}
+              </div>
+
+              {platillosSeleccionados.length === 0 ? (
+                <p className="text-xs text-stone-400">
+                  Opcional: agrega platillos desde el menú de la izquierda.
+                </p>
+              ) : (
+                <ul className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                  {platillosSeleccionados.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between text-xs bg-stone-50 px-2.5 py-1.5 rounded-lg border border-stone-200"
+                    >
+                      <span className="font-medium text-stone-800 truncate mr-2">
+                        {item.nombre}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => cambiarCantidadPlatillo(item.id, -1)}
+                          className="p-1 rounded bg-white border border-stone-300 cursor-pointer"
+                        >
+                          <Minus size={11} />
+                        </button>
+                        <span className="font-bold w-4 text-center">{item.cantidad}</span>
+                        <button
+                          type="button"
+                          onClick={() => cambiarCantidadPlatillo(item.id, 1)}
+                          className="p-1 rounded bg-white border border-stone-300 cursor-pointer"
+                        >
+                          <Plus size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => cambiarCantidadPlatillo(item.id, -item.cantidad)}
+                          className="p-1 text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs font-semibold uppercase text-stone-500 mb-1">Notas (opcional)</label>
               <textarea
@@ -240,7 +362,7 @@ export default function ClientePortal({ onFranjaChange }) {
                 <tr>
                   <th className="py-2.5">Fecha y Hora</th>
                   <th className="py-2.5">Personas</th>
-                  <th className="py-2.5">Notas</th>
+                  <th className="py-2.5">Platillos / Notas</th>
                   <th className="py-2.5">Estado</th>
                   <th className="py-2.5 text-right">Acciones</th>
                 </tr>
@@ -252,7 +374,16 @@ export default function ClientePortal({ onFranjaChange }) {
                       {(res.fecha_formato || res.fecha.split('T')[0])} • <span className="font-semibold">{res.hora.slice(0, 5)}</span>
                     </td>
                     <td className="py-2.5">{res.num_personas} pers.</td>
-                    <td className="py-2.5 text-stone-500">{res.notas || '-'}</td>
+                    <td className="py-2.5 text-stone-600">
+                      {Array.isArray(res.platillos) && res.platillos.length > 0 && (
+                        <ul className="text-xs text-stone-700 mb-1">
+                          {res.platillos.map((p) => (
+                            <li key={p.platillo_id}>• {p.cantidad}x {p.nombre}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <span className="text-xs text-stone-400">{res.notas || (res.platillos?.length ? '' : '-')}</span>
+                    </td>
                     <td className="py-2.5">
                       <span
                         className={`px-2.5 py-1 rounded-full text-xs font-bold ${

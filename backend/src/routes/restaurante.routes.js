@@ -17,18 +17,65 @@ function esIdValido(id) {
   return Number.isInteger(num) && num > 0;
 }
 
-// 1. Obtener menú y detectar franja horaria activa (Regla Sec. 4 del SRS)
+// Cancela automáticamente reservaciones que superaron los 15 minutos de tolerancia y libera su mesa
+async function liberarReservasVencidas() {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const { rows: vencidas } = await client.query(
+      `UPDATE reservaciones
+       SET estado = 'CANCELADA',
+           notas = CASE
+             WHEN notas IS NULL OR notas = '' THEN 'Cancelada automáticamente (tolerancia de 15 min vencida)'
+             WHEN notas NOT LIKE '%tolerancia de 15 min%' THEN notas || ' | Cancelada automáticamente (tolerancia de 15 min vencida)'
+             ELSE notas
+           END
+       WHERE estado IN ('PENDIENTE', 'CONFIRMADA')
+         AND (fecha + hora) + INTERVAL '15 minutes' < (NOW() AT TIME ZONE 'America/Mexico_City')
+       RETURNING mesa_id, TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha_formato`
+    );
+
+    const hoy = obtenerFechaHoyLocal();
+    const mesasALiberar = vencidas
+      .filter((r) => r.mesa_id && r.fecha_formato === hoy)
+      .map((r) => r.mesa_id);
+
+    if (mesasALiberar.length > 0) {
+      await client.query(
+        "UPDATE mesas SET estado = 'DISPONIBLE' WHERE id = ANY($1::int[]) AND estado = 'RESERVADA'",
+        [mesasALiberar]
+      );
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error liberando reservas vencidas:', err);
+  } finally {
+    client.release();
+  }
+}
+
+// 1. Obtener menú y detectar franja horaria activa
 router.get('/menu', async (req, res) => {
   try {
     const { rows } = await pool.query(
       'SELECT * FROM platillos WHERE disponible = TRUE ORDER BY id ASC'
     );
 
-    const horaActual = new Date().getHours();
+    const horaLocal = Number(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Mexico_City',
+        hour: '2-digit',
+        hour12: false,
+      }).format(new Date())
+    );
+
     let franjaActiva = 'CERRADO';
-    if (horaActual >= 8 && horaActual < 12) franjaActiva = 'DESAYUNO';
-    else if (horaActual >= 12 && horaActual < 18) franjaActiva = 'COMIDA';
-    else if (horaActual >= 18 && horaActual < 23) franjaActiva = 'CENA';
+    if (horaLocal >= 8 && horaLocal < 12) franjaActiva = 'DESAYUNO';
+    else if (horaLocal >= 12 && horaLocal < 18) franjaActiva = 'COMIDA';
+    else if (horaLocal >= 18 && horaLocal < 23) franjaActiva = 'CENA';
 
     res.json({ franjaActiva, platillos: rows });
   } catch (error) {
@@ -37,12 +84,11 @@ router.get('/menu', async (req, res) => {
   }
 });
 
-// 2. Obtener todas las mesas y su estado actual (Solo Encargado / Mesero)
+// 2. Obtener todas las mesas y su estado actual
 router.get('/mesas', verifyToken, requireRole('ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'), async (req, res) => {
   try {
-    const { rows } = await pool.query(
-      'SELECT * FROM mesas ORDER BY numero_mesa ASC'
-    );
+    await liberarReservasVencidas();
+    const { rows } = await pool.query('SELECT * FROM mesas ORDER BY numero_mesa ASC');
     res.json(rows);
   } catch (error) {
     const message = error?.message || error?.errors?.[0]?.message || 'Error en la base de datos.';
@@ -50,7 +96,7 @@ router.get('/mesas', verifyToken, requireRole('ENCARGADO_RESERVACIONES', 'MESERO
   }
 });
 
-// 3. Cambiar estado de una mesa (Mesero / Encargado)
+// 3. Cambiar estado de una mesa
 router.patch('/mesas/:id/estado', verifyToken, requireRole('ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'), async (req, res) => {
   const { id } = req.params;
   const { estado } = req.body || {};
@@ -81,9 +127,11 @@ router.patch('/mesas/:id/estado', verifyToken, requireRole('ENCARGADO_RESERVACIO
   }
 });
 
-// 4. Listar reservaciones (Encargado/Mesero ven todas con filtros opcionales; Cliente solo las suyas)
+// 4. Listar reservaciones con sus platillos pre-ordenados
 router.get('/reservaciones', verifyToken, async (req, res) => {
   try {
+    await liberarReservasVencidas();
+
     const isStaff = ['ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'].includes(req.user.rol);
     const { estado, fecha } = req.query;
 
@@ -110,11 +158,25 @@ router.get('/reservaciones', verifyToken, async (req, res) => {
              u.nombre AS cliente_nombre,
              u.apellido AS cliente_apellido,
              m.numero_mesa,
-             m.ubicacion AS mesa_ubicacion
+             m.ubicacion AS mesa_ubicacion,
+             COALESCE(
+               JSON_AGG(
+                 JSON_BUILD_OBJECT(
+                   'platillo_id', p.id,
+                   'nombre', p.nombre,
+                   'precio', p.precio,
+                   'cantidad', rp.cantidad
+                 )
+               ) FILTER (WHERE rp.id IS NOT NULL),
+               '[]'
+             ) AS platillos
       FROM reservaciones r
       JOIN usuarios u ON r.cliente_id = u.id
       LEFT JOIN mesas m ON r.mesa_id = m.id
+      LEFT JOIN reservacion_platillos rp ON rp.reservacion_id = r.id
+      LEFT JOIN platillos p ON p.id = rp.platillo_id
       ${whereClause}
+      GROUP BY r.id, u.id, m.id
       ORDER BY r.fecha ASC, r.hora ASC, r.creado_en DESC
     `;
 
@@ -126,19 +188,13 @@ router.get('/reservaciones', verifyToken, async (req, res) => {
   }
 });
 
-// 5. Crear nueva reservación (Cliente autenticado)
+// 5. Crear nueva reservación (2 horas de anticipación + platillos opcionales)
 router.post('/reservaciones', verifyToken, requireRole('CLIENTE'), async (req, res) => {
-  const { fecha, hora, num_personas, notas } = req.body || {};
+  const { fecha, hora, num_personas, notas, platillos } = req.body || {};
 
   if (!fecha || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
     return res.status(400).json({ error: 'Fecha inválida. Usa el formato YYYY-MM-DD.' });
   }
-
-  const hoy = obtenerFechaHoyLocal();
-  if (fecha < hoy) {
-    return res.status(400).json({ error: 'No puedes reservar en una fecha pasada.' });
-  }
-
   if (!hora || !/^\d{2}:\d{2}$/.test(hora) || hora < '08:00' || hora > '23:00') {
     return res.status(400).json({
       error: 'Fuera de horario operativo. Solo aceptamos reservaciones de 8:00 a.m. a 11:00 p.m.'
@@ -150,8 +206,20 @@ router.post('/reservaciones', verifyToken, requireRole('CLIENTE'), async (req, r
     return res.status(400).json({ error: 'El número de personas debe ser mayor a 0.' });
   }
 
+  const client = await pool.connect();
   try {
-    const capacidadCheck = await pool.query(
+    // Validar 2 horas de anticipación en horario local de México
+    const anticipacionCheck = await client.query(
+      `SELECT (($1::date + $2::time) >= (NOW() AT TIME ZONE 'America/Mexico_City') + INTERVAL '2 hours') AS valida`,
+      [fecha, hora]
+    );
+    if (!anticipacionCheck.rows[0].valida) {
+      return res.status(400).json({
+        error: 'Debes hacer tu reservación con al menos 2 horas de anticipación.'
+      });
+    }
+
+    const capacidadCheck = await client.query(
       'SELECT 1 FROM mesas WHERE capacidad >= $1 LIMIT 1',
       [personas]
     );
@@ -161,20 +229,55 @@ router.post('/reservaciones', verifyToken, requireRole('CLIENTE'), async (req, r
       });
     }
 
-    const nuevaReserva = await pool.query(
+    await client.query('BEGIN');
+
+    const nuevaReserva = await client.query(
       `INSERT INTO reservaciones (cliente_id, fecha, hora, num_personas, notas)
        VALUES ($1, $2, $3, $4, $5) RETURNING *`,
       [req.user.id, fecha, hora, personas, notas?.trim() || null]
     );
+    const reserva = nuevaReserva.rows[0];
 
-    res.status(201).json(nuevaReserva.rows[0]);
+    if (Array.isArray(platillos) && platillos.length > 0) {
+      for (const item of platillos) {
+        const platilloId = parseInt(item.platillo_id, 10);
+        const cantidad = parseInt(item.cantidad, 10);
+        if (!Number.isInteger(platilloId) || !Number.isInteger(cantidad) || cantidad <= 0) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'Datos de platillos inválidos.' });
+        }
+
+        const platilloExiste = await client.query(
+          'SELECT id FROM platillos WHERE id = $1 AND disponible = TRUE',
+          [platilloId]
+        );
+        if (platilloExiste.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: 'Uno de los platillos seleccionados no está disponible.' });
+        }
+
+        await client.query(
+          `INSERT INTO reservacion_platillos (reservacion_id, platillo_id, cantidad)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (reservacion_id, platillo_id)
+           DO UPDATE SET cantidad = reservacion_platillos.cantidad + EXCLUDED.cantidad`,
+          [reserva.id, platilloId, cantidad]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json(reserva);
   } catch (error) {
+    await client.query('ROLLBACK');
     const message = error?.message || error?.errors?.[0]?.message || 'Error en la base de datos.';
     res.status(500).json({ error: message });
+  } finally {
+    client.release();
   }
 });
 
-// 6. Asignar mesa y confirmar reservación (Encargado / Mesero) con transacción y validación de choques
+// 6. Asignar mesa y confirmar reservación
 router.patch('/reservaciones/:id/asignar', verifyToken, requireRole('ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'), async (req, res) => {
   const { id } = req.params;
   const { mesa_id } = req.body || {};
@@ -182,6 +285,8 @@ router.patch('/reservaciones/:id/asignar', verifyToken, requireRole('ENCARGADO_R
   if (!esIdValido(id) || !esIdValido(mesa_id)) {
     return res.status(400).json({ error: 'ID de reservación o mesa inválido.' });
   }
+
+  await liberarReservasVencidas();
 
   const client = await pool.connect();
   try {
@@ -219,7 +324,6 @@ router.patch('/reservaciones/:id/asignar', verifyToken, requireRole('ENCARGADO_R
       });
     }
 
-    // Verificar que la mesa no tenga otra reserva confirmada en la misma fecha dentro de +-2 horas
     const conflictoRes = await client.query(
       `SELECT id, hora FROM reservaciones
        WHERE mesa_id = $1
@@ -237,13 +341,11 @@ router.patch('/reservaciones/:id/asignar', verifyToken, requireRole('ENCARGADO_R
     }
 
     const actualizada = await client.query(
-      `UPDATE reservaciones
-       SET mesa_id = $1, estado = 'CONFIRMADA'
+      `UPDATE reservaciones SET mesa_id = $1, estado = 'CONFIRMADA'
        WHERE id = $2 RETURNING *`,
       [mesa_id, id]
     );
 
-    // Solo marcar la mesa como RESERVADA en el mapa actual si la reserva es para hoy
     const hoy = obtenerFechaHoyLocal();
     if (reserva.fecha_formato === hoy && mesa.estado === 'DISPONIBLE') {
       await client.query("UPDATE mesas SET estado = 'RESERVADA' WHERE id = $1", [mesa_id]);
@@ -260,7 +362,7 @@ router.patch('/reservaciones/:id/asignar', verifyToken, requireRole('ENCARGADO_R
   }
 });
 
-// 7. Cambiar estado de una reservación (Rechazar, Completar, No-Show) - Personal operativo
+// 7. Cambiar estado de una reservación (Llegó/Completar, Rechazar, No-Show)
 router.patch('/reservaciones/:id/estado', verifyToken, requireRole('ENCARGADO_RESERVACIONES', 'MESERO', 'ADMIN'), async (req, res) => {
   const { id } = req.params;
   const { estado } = req.body || {};
@@ -290,15 +392,16 @@ router.patch('/reservaciones/:id/estado', verifyToken, requireRole('ENCARGADO_RE
 
     const reserva = rows[0];
     const hoy = obtenerFechaHoyLocal();
-    if (
-      reserva.mesa_id &&
-      reserva.fecha_formato === hoy &&
-      ['CANCELADA', 'RECHAZADA', 'COMPLETADA', 'NO_SHOW'].includes(estado)
-    ) {
-      await client.query(
-        "UPDATE mesas SET estado = 'DISPONIBLE' WHERE id = $1 AND estado = 'RESERVADA'",
-        [reserva.mesa_id]
-      );
+
+    if (reserva.mesa_id && reserva.fecha_formato === hoy) {
+      if (estado === 'COMPLETADA') {
+        await client.query("UPDATE mesas SET estado = 'OCUPADA' WHERE id = $1", [reserva.mesa_id]);
+      } else if (['CANCELADA', 'RECHAZADA', 'NO_SHOW'].includes(estado)) {
+        await client.query(
+          "UPDATE mesas SET estado = 'DISPONIBLE' WHERE id = $1 AND estado = 'RESERVADA'",
+          [reserva.mesa_id]
+        );
+      }
     }
 
     await client.query('COMMIT');
